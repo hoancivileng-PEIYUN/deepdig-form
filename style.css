@@ -64,3 +64,14 @@ textarea{resize:vertical}
 .sigprev{display:flex;flex-direction:column;gap:6px;margin:8px 0;padding:8px;background:#f7f9fc;border-radius:10px}
 .sigprev img{max-height:90px;width:auto;max-width:100%;background:#fff;border:1px dashed #8a97a8;border-radius:8px;object-fit:contain}
 #btnSettings{font-size:20px}
+
+body.sigopen{overflow:hidden;touch-action:none}
+#sigOverlay{position:fixed;inset:0;z-index:80;background:#1a2330;color:#fff}
+#sigStage{position:absolute;inset:0;display:flex;flex-direction:column;background:#1a2330}
+#sigOverlay.rot #sigStage{inset:auto;width:100dvh;height:100dvw;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-90deg);transform-origin:center center}
+#sigBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top))}
+#sigPadHint{flex:1;font-size:14px;line-height:1.4}
+.sigActions{display:flex;gap:8px}
+.sigActions button{min-height:40px;min-width:72px}
+#sigPadCanvas{flex:1;width:auto;margin:0 10px 10px;background:#fff;touch-action:none;border-radius:8px;align-self:stretch}
+button.chip.primary{background:var(--b);color:#fff;border-color:var(--b)}

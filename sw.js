@@ -1,5 +1,8 @@
-const V = 'deepdig-v1.1.0';
-const ASSETS = ['./', 'index.html', 'style.css', 'schema.js', 'db.js', 'pdf.js', 'app.js', 'vendor/pdf-lib.min.js', 'manifest.webmanifest',
+const V = 'deepdig-v1.2.0';
+const ASSETS = ['./', 'index.html', 'style.css', 'schema.js', 'db.js', 'pdf.js', 'app.js',
+  'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js',
+  'fonts/TW-Kai-L1.woff', 'fonts/FONT-LICENSE.txt',
+  'manifest.webmanifest',
   'templates/f04.pdf', 'templates/f041.pdf', 'templates/f05.pdf', 'templates/f06.pdf', 'templates/f07.pdf',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {

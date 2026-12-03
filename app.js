@@ -190,22 +190,126 @@ async function renderSugg() {
     <p class="muted small">預設留空，印出後再請陪同人員手簽。需要的話也可以在手機上請對方簽。</p>
     <div class="row2">${field('compName', '陪同人員姓名')}${field('compTitle', '陪同人員職稱', { chips: ['工地主任', '工地負責人', '專任工程人員', '監造'] })}</div>
     <label class="chk"><input type="checkbox" data-kb="signCompPad" ${cur.signCompPad ? 'checked' : ''}> 在手機上請陪同人員簽名</label>
-    ${cur.signCompPad ? `<div class="fld"><span>陪同人員簽名</span><canvas class="sig" id="sigComp"></canvas><button type="button" class="chip" data-clr="sigComp">清除</button></div>` : ''}
+    ${cur.signCompPad ? `<div class="fld"><span>陪同人員簽名</span>
+      <div class="sigprev">${cur.sigComp ? `<img src="${cur.sigComp}" alt="陪同人員簽名">` : '<p class="muted small">尚未簽名</p>'}</div>
+      <div class="chips">
+        <button type="button" class="chip primary" id="btnOpenCompSig">全螢幕手寫簽名</button>
+        <button type="button" class="chip" data-clr="sigComp">清除</button>
+      </div>
+    </div>` : ''}
   </section>`;
-  if (cur.signCompPad) sigPad($('#sigComp'), 'sigComp');
   const go = $('#goSettings'); if (go) go.onclick = showSettings;
+  const openComp = $('#btnOpenCompSig');
+  if (openComp) openComp.onclick = () => openSigPad({
+    existing: cur.sigComp,
+    onDone: data => { cur.sigComp = data; save(); renderSugg(); }
+  });
 }
 
-function sigPad(cv, key) {
-  const r = cv.getBoundingClientRect(), k = 2;
-  cv.width = r.width * k; cv.height = r.height * k;
-  const ctx = cv.getContext('2d'); ctx.lineWidth = 2.6 * k; ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#0d1f73';
-  if (cur[key]) { const im = new Image(); im.onload = () => ctx.drawImage(im, 0, 0, cv.width, cv.height); im.src = cur[key]; }
+function isLandscape() { return window.innerWidth > window.innerHeight; }
+
+let sigPadCb = null, sigPadRot = false, sigPadDirty = false, sigPadExisting = null, sigPadCleared = false;
+
+function openSigPad({ existing, onDone }) {
+  const ov = $('#sigOverlay'), cv = $('#sigPadCanvas');
+  sigPadCb = onDone;
+  sigPadDirty = false;
+  sigPadExisting = existing || null;
+  sigPadCleared = false;
+  ov.classList.remove('hidden');
+  document.body.classList.add('sigopen');
+  layoutSigPad(existing);
+  const onResize = () => { if (!$('#sigOverlay').classList.contains('hidden')) layoutSigPad(cv.toDataURL('image/png')); };
+  ov._onResize = onResize;
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+}
+
+function layoutSigPad(existing) {
+  const ov = $('#sigOverlay'), cv = $('#sigPadCanvas');
+  sigPadRot = !isLandscape();
+  ov.classList.toggle('rot', sigPadRot);
+  $('#sigPadHint').textContent = sigPadRot
+    ? '請將手機橫過來簽名（較寬比較好簽）。沿螢幕長邊寫，簽完按完成。'
+    : '請在空白處簽名，簽完按完成。';
+  requestAnimationFrame(() => {
+    const dw = cv.clientWidth, dh = cv.clientHeight;
+    const k = Math.min(3, window.devicePixelRatio || 2);
+    cv.width = Math.max(1, Math.round(dw * k));
+    cv.height = Math.max(1, Math.round(dh * k));
+    const ctx = cv.getContext('2d');
+    ctx.lineWidth = Math.max(3, 2.6 * k);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#000';
+    if (existing) {
+      const im = new Image();
+      im.onload = () => ctx.drawImage(im, 0, 0, cv.width, cv.height);
+      im.src = existing;
+    }
+    bindSigCanvas(cv);
+  });
+}
+
+function bindSigCanvas(cv) {
+  const ctx = cv.getContext('2d');
   let down = false, last;
-  const pos = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
+  const pos = e => {
+    const b = cv.getBoundingClientRect();
+    if (!sigPadRot) return [(e.clientX - b.left) / b.width * cv.width, (e.clientY - b.top) / b.height * cv.height];
+    // CSS rotate(-90deg)：螢幕上方向對應畫布 x（左→右），螢幕向右對應畫布 y
+    const sx = e.clientX - b.left, sy = e.clientY - b.top;
+    return [(1 - sy / b.height) * cv.width, (sx / b.width) * cv.height];
+  };
   cv.onpointerdown = e => { down = true; last = pos(e); cv.setPointerCapture(e.pointerId); e.preventDefault(); };
-  cv.onpointermove = e => { if (!down) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(...last); ctx.lineTo(...p); ctx.stroke(); last = p; e.preventDefault(); };
-  cv.onpointerup = cv.onpointercancel = () => { if (!down) return; down = false; cur[key] = cv.toDataURL('image/png'); save(); };
+  cv.onpointermove = e => {
+    if (!down) return;
+    const p = pos(e);
+    ctx.beginPath(); ctx.moveTo(...last); ctx.lineTo(...p); ctx.stroke();
+    last = p; sigPadDirty = true; e.preventDefault();
+  };
+  cv.onpointerup = cv.onpointercancel = () => { down = false; };
+}
+
+function canvasHasInk(cv) {
+  try {
+    const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 10) return true;
+  } catch (e) { return sigPadDirty; }
+  return false;
+}
+
+function exportSigLandscape(cv) {
+  if (cv.width >= cv.height) return cv.toDataURL('image/png');
+  const out = document.createElement('canvas');
+  out.width = cv.height; out.height = cv.width;
+  const c = out.getContext('2d');
+  c.translate(out.width, 0); c.rotate(Math.PI / 2); c.drawImage(cv, 0, 0);
+  return out.toDataURL('image/png');
+}
+
+function closeSigPad(save) {
+  const ov = $('#sigOverlay'), cv = $('#sigPadCanvas');
+  if (ov._onResize) {
+    window.removeEventListener('resize', ov._onResize);
+    window.removeEventListener('orientationchange', ov._onResize);
+    ov._onResize = null;
+  }
+  let data = null;
+  if (save) {
+    if (canvasHasInk(cv)) data = exportSigLandscape(cv);
+    else if (!sigPadCleared && sigPadExisting) data = sigPadExisting;
+  }
+  ov.classList.add('hidden');
+  document.body.classList.remove('sigopen');
+  const cb = sigPadCb; sigPadCb = null;
+  if (save && cb) cb(data);
+}
+
+function updateSetSigPrev() {
+  const img = $('#setSigPrev'), empty = $('#setSigEmpty');
+  if (!img) return;
+  if (setSigData) { img.src = setSigData; img.classList.remove('hidden'); if (empty) empty.classList.add('hidden'); }
+  else { img.removeAttribute('src'); img.classList.add('hidden'); if (empty) empty.classList.remove('hidden'); }
 }
 
 function renderLabor() {
@@ -415,7 +519,21 @@ document.addEventListener('click', async e => {
 $('#btnHome').onclick = showHome;
 $('#btnSettings').onclick = showSettings;
 $('#btnSaveSettings').onclick = saveSettingsFromForm;
-$('#btnClearSetSig').onclick = () => { setSigData = null; bindSetPad($('#setSig'), null); };
+$('#btnOpenSetSig').onclick = () => openSigPad({
+  existing: setSigData,
+  onDone: data => { setSigData = data; updateSetSigPrev(); }
+});
+$('#sigPadClear').onclick = () => {
+  const cv = $('#sigPadCanvas');
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  sigPadDirty = false;
+  sigPadCleared = true;
+  sigPadExisting = null;
+};
+$('#sigPadDone').onclick = () => closeSigPad(true);
+
+$('#btnClearSetSig').onclick = () => { setSigData = null; updateSetSigPrev(); };
 $('#setSigFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await loadSetSigFile(f); };
 $('#btnNew').onclick = async () => { const n = newInsp(); const st = await getSettings(); if (st.inspName) n.inspName = st.inspName; await DB.put('insp', n); openInsp(n.id); };
 $('#prevTab').onclick = () => showTab(TABS[Math.max(0, TABS.indexOf(tab) - 1)]);
@@ -433,21 +551,8 @@ async function showSettings() {
   const st = await getSettings();
   $('#setName').value = st.inspName || '';
   setSigData = st.sigInsp || null;
-  const cv = $('#setSig');
-  bindSetPad(cv, setSigData);
+  updateSetSigPrev();
   window.scrollTo(0, 0);
-}
-function bindSetPad(cv, existing) {
-  const r = cv.getBoundingClientRect(), k = 2;
-  cv.width = Math.max(1, r.width * k); cv.height = Math.max(1, r.height * k);
-  const ctx = cv.getContext('2d'); ctx.lineWidth = 2.6 * k; ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#0d1f73';
-  ctx.clearRect(0, 0, cv.width, cv.height);
-  if (existing) { const im = new Image(); im.onload = () => ctx.drawImage(im, 0, 0, cv.width, cv.height); im.src = existing; }
-  let down = false, last;
-  const pos = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
-  cv.onpointerdown = e => { down = true; last = pos(e); cv.setPointerCapture(e.pointerId); e.preventDefault(); };
-  cv.onpointermove = e => { if (!down) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(...last); ctx.lineTo(...p); ctx.stroke(); last = p; e.preventDefault(); };
-  cv.onpointerup = cv.onpointercancel = () => { if (!down) return; down = false; setSigData = cv.toDataURL('image/png'); };
 }
 async function saveSettingsFromForm() {
   const name = $('#setName').value.trim();
@@ -459,13 +564,16 @@ async function loadSetSigFile(file) {
   const blob = await compress(file, 800, 0.9);
   const url = URL.createObjectURL(blob);
   const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-  const cv = $('#setSig'); const r = cv.getBoundingClientRect(), k = 2;
-  cv.width = Math.max(1, r.width * k); cv.height = Math.max(1, r.height * k);
-  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-  const scale = Math.min(cv.width / im.width, cv.height / im.height);
-  const w = im.width * scale, h = im.height * scale;
-  ctx.drawImage(im, (cv.width - w) / 2, (cv.height - h) / 2, w, h);
+  const cv = document.createElement('canvas');
+  const maxW = 1200, maxH = 500;
+  const scale = Math.min(1, maxW / im.width, maxH / im.height);
+  cv.width = Math.max(1, Math.round(im.width * scale));
+  cv.height = Math.max(1, Math.round(im.height * scale));
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(im, 0, 0, cv.width, cv.height);
   setSigData = cv.toDataURL('image/png');
+  updateSetSigPrev();
   URL.revokeObjectURL(url);
 }
 

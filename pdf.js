@@ -1,64 +1,108 @@
 'use strict';
-// 用官方空白 PDF 套印。文字先畫在 canvas 再嵌成圖，免帶中文字型。
-const FONT_STACK = '"BiauKai","DFKai-SB","Kaiti TC","STKaiti","TW-Kai","Noto Serif CJK TC","PingFang TC","Heiti TC",serif';
+// 官方空白 PDF 套印。嵌入全字庫正楷體（TW-Kai）子集，輸出可選取的純黑文字。
 const PT_H = 841.92;
-const SCALE = 3;
-const INK = [0.05, 0.12, 0.45]; // 藍黑色，接近手寫原子筆
+const INK = PDFLib.rgb(0, 0, 0);
 
-function rocDate(iso) { // '2026-12-03' -> {y:'115', m:'12', d:'03'}
-  if (!iso) return null;
-  const [Y, M, D] = iso.split('-').map(Number);
-  return { y: String(Y - 1911), m: String(M), d: String(D), m2: String(M).padStart(2, '0'), d2: String(D).padStart(2, '0') };
+let kaiBytesPromise = null;
+function loadKaiBytes() {
+  if (!kaiBytesPromise) {
+    kaiBytesPromise = fetch(new URL('fonts/TW-Kai-L1.woff', document.baseURI))
+      .then(r => { if (!r.ok) throw new Error('無法載入楷體字型'); return r.arrayBuffer(); })
+      .then(buf => new Uint8Array(buf));
+  }
+  return kaiBytesPromise;
+}
+if (typeof document !== 'undefined') loadKaiBytes().catch(() => {});
+
+async function makePainter(doc) {
+  if (typeof fontkit === 'undefined') throw new Error('找不到 fontkit，無法嵌入中文字型');
+  doc.registerFontkit(fontkit);
+  const font = await doc.embedFont(await loadKaiBytes(), { subset: true });
+  return new Painter(doc, font);
 }
 
-function wrapLines(ctx, text, maxW) {
+function wrapLines(font, text, maxW, size) {
   const out = [];
   for (const para of String(text).split('\n')) {
     let line = '';
     for (const ch of para) {
-      if (ctx.measureText(line + ch).width > maxW && line) { out.push(line); line = ch; } else line += ch;
+      const next = line + ch;
+      if (line && font.widthOfTextAtSize(next, size) > maxW) { out.push(line); line = ch; }
+      else line = next;
     }
     out.push(line);
   }
   return out;
 }
 
-function textToPng(text, wPt, hPt, opt = {}) {
-  const size0 = opt.size || 11, minSize = opt.minSize || 5, lh = opt.lineHeight || (opt.wrap === false ? 1.05 : 1.3);
-  const pad = opt.pad ?? 1.5;
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(wPt * SCALE)); c.height = Math.max(1, Math.round(hPt * SCALE));
-  const ctx = c.getContext('2d');
-  let size = size0, lines;
-  for (; size >= minSize; size -= 0.5) {
-    ctx.font = `${size * SCALE}px ${FONT_STACK}`;
-    lines = opt.wrap === false ? [String(text)] : wrapLines(ctx, text, (wPt - pad * 2) * SCALE);
-    const tooWide = opt.wrap === false && ctx.measureText(String(text)).width > (wPt - pad * 2) * SCALE;
-    if (!tooWide && lines.length * size * lh <= hPt - pad * 2 + 0.01) break;
+function charsetOf(font) {
+  if (!font._cs) font._cs = new Set(font.getCharacterSet());
+  return font._cs;
+}
+const CHAR_FB = {
+  '\u2018': "'", '\u2019': "'", '\u201A': "'", '\u201C': '"', '\u201D': '"', '\u201E': '"',
+  '\u2013': '-', '\u2014': '-', '\u2015': '-', '\u2212': '-',
+  '\u2026': '...', '\u00B7': '·', '\u30FB': '·',
+  '\uFF0B': '+', '\uFF1D': '=', '\uFF0D': '-',
+};
+function fitText(font, text) {
+  const set = charsetOf(font);
+  let out = '';
+  for (const ch of String(text)) {
+    if (set.has(ch.codePointAt(0))) { out += ch; continue; }
+    const fb = CHAR_FB[ch];
+    if (!fb) continue;
+    for (const x of fb) if (set.has(x.codePointAt(0))) out += x;
   }
-  size = Math.max(size, minSize);
-  ctx.font = `${size * SCALE}px ${FONT_STACK}`;
-  ctx.fillStyle = opt.color || 'rgb(13,31,115)';
-  ctx.textBaseline = 'middle';
-  const blockH = lines.length * size * lh;
-  let y0 = opt.valign === 'top' ? pad : (hPt - blockH) / 2;
-  lines.forEach((ln, i) => {
-    const w = ctx.measureText(ln).width / SCALE;
-    let x = pad;
-    if (opt.align === 'center') x = (wPt - w) / 2; else if (opt.align === 'right') x = wPt - pad - w;
-    ctx.fillText(ln, x * SCALE, (y0 + (i + 0.5) * size * lh) * SCALE);
-  });
-  return dataUrlBytes(c.toDataURL('image/png')); // 同步，避免 toBlob 偶發不回呼
+  return out;
+}
+
+function midFromBaseline(font, size) {
+  const fk = font.embedder && font.embedder.font;
+  const upm = (fk && fk.unitsPerEm) || 1024;
+  const asc = (fk && fk.ascent) || 820;
+  const desc = (fk && fk.descent) || -204;
+  return ((asc + desc) / 2 / upm) * size;
 }
 
 class Painter {
-  constructor(doc) { this.doc = doc; }
+  constructor(doc, font) { this.doc = doc; this.font = font; }
   async text(page, rect, text, opt = {}) {
     if (text === undefined || text === null || String(text).trim() === '') return;
+    const font = this.font;
+    const raw = fitText(font, String(text));
+    if (!raw.trim()) return;
     const [x0, y0, x1, y1] = rect;
-    const png = textToPng(String(text), x1 - x0, y1 - y0, opt);
-    const img = await this.doc.embedPng(png);
-    page.drawImage(img, { x: x0, y: page.getHeight() - y1, width: x1 - x0, height: y1 - y0 });
+    const wPt = x1 - x0, hPt = y1 - y0;
+    const size0 = opt.size || 11, minSize = opt.minSize || 5;
+    const lh = opt.lineHeight || (opt.wrap === false ? 1.05 : 1.3);
+    const pad = opt.pad ?? 1.5;
+    const maxW = Math.max(1, wPt - pad * 2);
+    let size = size0, lines;
+    for (; size >= minSize; size -= 0.5) {
+      lines = opt.wrap === false ? [raw] : wrapLines(font, raw, maxW, size);
+      const tooWide = opt.wrap === false && font.widthOfTextAtSize(raw, size) > maxW;
+      if (!tooWide && lines.length * size * lh <= hPt - pad * 2 + 0.01) break;
+    }
+    size = Math.max(size, minSize);
+    if (opt.wrap === false) lines = [raw];
+    else lines = wrapLines(font, raw, maxW, size);
+    const blockH = lines.length * size * lh;
+    const yTop = opt.valign === 'top' ? pad : (hPt - blockH) / 2;
+    const H = page.getHeight();
+    const mid = midFromBaseline(font, size);
+    const color = INK;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (!ln) continue;
+      const tw = font.widthOfTextAtSize(ln, size);
+      let x = x0 + pad;
+      if (opt.align === 'center') x = x0 + (wPt - tw) / 2;
+      else if (opt.align === 'right') x = x1 - pad - tw;
+      const midY = y0 + yTop + (i + 0.5) * size * lh;
+      const y = H - midY - mid;
+      page.drawText(ln, { x, y, size, font, color });
+    }
   }
   cover(page, rect) {
     const [x0, y0, x1, y1] = rect;
@@ -68,17 +112,16 @@ class Painter {
     const H = page.getHeight();
     const s = Math.min(box[2] - box[0], 10);
     const x = box[0] + 0.6, cy = (box[1] + box[3]) / 2 + 0.6;
-    const col = PDFLib.rgb(...INK);
     const p = (dx, dy) => ({ x: x + dx * s, y: H - (cy + dy * s) });
-    page.drawLine({ start: p(0.05, 0.0), end: p(0.4, 0.38), thickness: 1.4, color: col });
-    page.drawLine({ start: p(0.4, 0.38), end: p(1.05, -0.62), thickness: 1.4, color: col });
+    page.drawLine({ start: p(0.05, 0.0), end: p(0.4, 0.38), thickness: 1.4, color: INK });
+    page.drawLine({ start: p(0.4, 0.38), end: p(1.05, -0.62), thickness: 1.4, color: INK });
   }
   vmark(page, rect) { // 在格子中央打勾（附表二）
     const cx = (rect[0] + rect[2]) / 2, cy = (rect[1] + rect[3]) / 2;
     this.check(page, [cx - 5, cy - 6, cx + 5, cy + 6]);
   }
   strike(page, x0, x1, y) {
-    page.drawLine({ start: { x: x0, y: page.getHeight() - y }, end: { x: x1, y: page.getHeight() - y }, thickness: 1, color: PDFLib.rgb(...INK) });
+    page.drawLine({ start: { x: x0, y: page.getHeight() - y }, end: { x: x1, y: page.getHeight() - y }, thickness: 1, color: INK });
   }
   async image(page, rect, bytes, type = 'png') {
     if (!bytes) return;
@@ -98,13 +141,17 @@ function dataUrlBytes(u) {
   return a;
 }
 
-async function loadTpl(name) {
-  const res = await fetch(`templates/${name}.pdf`);
-  return PDFLib.PDFDocument.load(await res.arrayBuffer());
+
+async function loadTplPages(out, name) {
+  const res = await fetch(new URL(`templates/${name}.pdf`, document.baseURI));
+  const src = await PDFLib.PDFDocument.load(await res.arrayBuffer());
+  const pages = await out.copyPages(src, src.getPageIndices());
+  pages.forEach(pg => out.addPage(pg));
+  return pages;
 }
 
-async function buildF06(d) {
-  const doc = await loadTpl('f06'); const P = new Painter(doc); const pg = doc.getPage(0); const c = L.f06, s = d.site;
+async function fillF06(P, pg, d) {
+  const c = L.f06, s = d.site;
   await P.text(pg, c.permitYear, s.permitYear, { align: 'center', wrap: false });
   await P.text(pg, c.permitNo, s.permitNo, { align: 'center', wrap: false });
   await P.text(pg, c.owner, s.owner, { size: 10 });
@@ -120,12 +167,11 @@ async function buildF06(d) {
   else await P.text(pg, [c.insp[0], c.insp[1] + 10, c.insp[0] + 150, c.insp[3] - 8], d.inspName && d.typeNames ? d.inspName : '', { size: 13 });
   const dl = rocDate(d.deadline);
   if (dl) { await P.text(pg, c.dlY, dl.y, { align: 'center', wrap: false }); await P.text(pg, c.dlM, dl.m, { align: 'center', wrap: false }); await P.text(pg, c.dlD, dl.d, { align: 'center', wrap: false }); }
-  return doc;
 }
 
-async function buildTwoPage(d) {
+async function fillTwoPage(P, pages, d) {
   const f = STAGES[d.stage].form;
-  const doc = await loadTpl(f); const P = new Painter(doc); const pages = doc.getPages(); const h = L.hdr2, s = d.site;
+  const h = L.hdr2, s = d.site;
   const p0 = pages[0];
   await P.text(p0, h.permitYear, s.permitYear, { align: 'center', wrap: false });
   await P.text(p0, h.permitNo, s.permitNo, { align: 'center', wrap: false });
@@ -158,7 +204,7 @@ async function buildTwoPage(d) {
     if (it.kind === 'judge' || it.kind === 'judge2') { if (v.judge) P.check(pg, r.boxes[v.judge]); }
     if (it.kind === 'yn') { if (v.yn) P.check(pg, r.boxes[v.yn]); }
     if (it.kind === 'road') {
-      const bx = Object.values(r.boxes).sort((a, b) => a[0] - b[0] || a[1] - b[1]); // 依 x 再依 y：(1)否、(2)否、其他
+      const bx = Object.values(r.boxes).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
       if (v.r1 === 'no') P.check(pg, bx[0]);
       if (v.r2 === 'no') P.check(pg, bx[1]);
       if (v.other) P.check(pg, bx[2]);
@@ -174,12 +220,11 @@ async function buildTwoPage(d) {
   else if (d.typeNames) await P.text(pf, ft.comp, d.compName, { size: 12 });
   await P.text(pf, ft.title, d.compTitle, { size: 11, wrap: false });
   const dl = rocDate(d.deadline);
-  if (dl) { P.cover(pf, ft.dlCover); await P.text(pf, ft.dlCover, `於${dl.y}年${dl.m}月${dl.d}日`, { size: 11, minSize: 6.5, pad: 0, wrap: false, align: 'center', color: '#000' }); }
-  return doc;
+  if (dl) { P.cover(pf, ft.dlCover); await P.text(pf, ft.dlCover, `於${dl.y}年${dl.m}月${dl.d}日`, { size: 11, minSize: 6.5, pad: 0, wrap: false, align: 'center' }); }
 }
 
-async function buildF07(d) {
-  const doc = await loadTpl('f07'); const P = new Painter(doc); const pg = doc.getPage(0); const c = L.f07, s = d.site, lb = d.labor || {};
+async function fillF07(P, pg, d) {
+  const c = L.f07, s = d.site, lb = d.labor || {};
   await P.text(pg, c.no, lb.no, { size: 10 });
   const dt = rocDate(d.date);
   if (dt) { await P.text(pg, c.dateY, dt.y, { align: 'center', wrap: false }); await P.text(pg, c.dateM, dt.m, { align: 'center', wrap: false }); await P.text(pg, c.dateD, dt.d, { align: 'center', wrap: false }); }
@@ -201,19 +246,17 @@ async function buildF07(d) {
   await P.text(pg, c.defects, lb.defects, { size: 9 });
   const dl = rocDate(lb.deadline);
   if (dl) { await P.text(pg, c.dlY, dl.y, { align: 'center', wrap: false, size: 9 }); await P.text(pg, c.dlM, dl.m, { align: 'center', wrap: false, size: 9 }); await P.text(pg, c.dlD, dl.d, { align: 'center', wrap: false, size: 9 }); }
-  return doc;
 }
 
-async function buildPhotos(d, photos) {
-  const doc = await PDFLib.PDFDocument.create(); const P = new Painter(doc);
+async function fillPhotos(P, doc, d, photos) {
   const W = 595.32, perPage = 6, nPages = Math.max(1, Math.ceil(photos.length / perPage));
   const gx0 = 50, gx1 = 545, colW = (gx1 - gx0) / 2, capH = 20, imgH = 208, top0 = 118;
   const line = PDFLib.rgb(0, 0, 0);
   for (let p = 0; p < nPages; p++) {
     const pg = doc.addPage([W, PT_H]);
-    await P.text(pg, [100, 40, 495, 72], '高雄市土木技師公會', { size: 22, align: 'center', wrap: false, color: '#000' });
-    await P.text(pg, [100, 72, 495, 96], '巡檢紀錄相片', { size: 16, align: 'center', wrap: false, color: '#000' });
-    await P.text(pg, [430, 96, 545, 114], `${p + 1}/${nPages} 頁`, { size: 11, align: 'right', wrap: false, color: '#000' });
+    await P.text(pg, [100, 40, 495, 72], '高雄市土木技師公會', { size: 22, align: 'center', wrap: false });
+    await P.text(pg, [100, 72, 495, 96], '巡檢紀錄相片', { size: 16, align: 'center', wrap: false });
+    await P.text(pg, [430, 96, 545, 114], `${p + 1}/${nPages} 頁`, { size: 11, align: 'right', wrap: false });
     for (let k = 0; k < perPage; k++) {
       const i = p * perPage + k; const col = k % 2, row = Math.floor(k / 2);
       const x0 = gx0 + col * colW, y0 = top0 + row * (capH + imgH);
@@ -222,25 +265,34 @@ async function buildPhotos(d, photos) {
       pg.drawLine({ start: { x: x0, y: H - (y0 + capH) }, end: { x: x0 + colW, y: H - (y0 + capH) }, thickness: 0.7, color: line });
       const ph = photos[i];
       if (!ph) continue;
-      await P.text(pg, [x0 + 2, y0 + 1, x0 + colW - 2, y0 + capH - 1], ph.caption || '', { size: 11.5, align: 'center', wrap: false, color: '#000' });
+      await P.text(pg, [x0 + 2, y0 + 1, x0 + colW - 2, y0 + capH - 1], ph.caption || '', { size: 11.5, align: 'center', wrap: false });
       const bytes = new Uint8Array(await ph.blob.arrayBuffer());
       await P.image(pg, [x0 + 2, y0 + capH + 2, x0 + colW - 2, y0 + capH + imgH - 2], bytes, 'jpg');
     }
   }
-  return doc;
 }
 
 async function buildMerged(d0, photos) {
   const d = { ...d0, typeNames: false, sigInsp: d0.sigInsp || null, sigComp: d0.sigComp || null };
   const out = await PDFLib.PDFDocument.create();
-  const parts = [await buildF06(d), await buildPhotos(d, photos), await buildTwoPage(d)];
-  if (d.includeLabor !== false) parts.push(await buildF07(d));
-  for (const p of parts) {
-    const pages = await out.copyPages(p, p.getPageIndices());
-    pages.forEach(x => out.addPage(x));
+  const P = await makePainter(out);
+  const [p06] = await loadTplPages(out, 'f06');
+  await fillF06(P, p06, d);
+  await fillPhotos(P, out, d, photos);
+  const two = await loadTplPages(out, STAGES[d.stage].form);
+  await fillTwoPage(P, two, d);
+  if (d.includeLabor !== false) {
+    const [p07] = await loadTplPages(out, 'f07');
+    await fillF07(P, p07, d);
   }
   out.setTitle(folderName(d)); out.setCreator('深開挖巡檢表單');
   return out.save();
+}
+
+function rocDate(iso) { // '2026-12-03' -> {y:'115', m:'12', d:'03'}
+  if (!iso) return null;
+  const [Y, M, D] = iso.split('-').map(Number);
+  return { y: String(Y - 1911), m: String(M), d: String(D), m2: String(M).padStart(2, '0'), d2: String(D).padStart(2, '0') };
 }
 
 function folderName(d) {

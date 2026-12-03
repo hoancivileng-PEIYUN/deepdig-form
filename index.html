@@ -52,9 +52,13 @@
     <p class="muted">電子簽名只存在這支手機，會自動套到 06 與二頁表的「巡檢人員簽名」。每筆巡檢仍可選擇不套用。</p>
     <label class="fld"><span>巡檢人員姓名</span><input id="setName" type="text" placeholder="例如：孫培芸"></label>
     <div class="fld"><span>我的電子簽名</span>
-      <p class="muted small">在下面手寫，或上傳一張白底簽名圖。存一次即可，之後每筆巡檢都會帶入。</p>
-      <canvas class="sig" id="setSig"></canvas>
+      <p class="muted small">按「全螢幕手寫簽名」會開橫向簽名板（手機請橫過來比較好簽），或上傳一張白底簽名圖。存一次即可，之後每筆巡檢都會帶入。</p>
+      <div class="sigprev" id="setSigPrevWrap">
+        <img id="setSigPrev" alt="已儲存的電子簽名" class="hidden">
+        <p id="setSigEmpty" class="muted small">尚未簽名</p>
+      </div>
       <div class="chips">
+        <button type="button" class="chip primary" id="btnOpenSetSig">全螢幕手寫簽名</button>
         <button type="button" class="chip" id="btnClearSetSig">清除重簽</button>
         <label class="filebtn chip" style="margin:0;min-height:34px;padding:5px 10px">上傳圖片<input id="setSigFile" type="file" accept="image/*"></label>
       </div>
@@ -63,7 +67,20 @@
   </section>
 </main>
 <div id="toast" class="toast hidden"></div>
+<div id="sigOverlay" class="hidden" aria-modal="true" role="dialog" aria-label="簽名板">
+  <div id="sigStage">
+    <div id="sigBar">
+      <span id="sigPadHint">請將手機橫過來簽名，比較寬比較好簽</span>
+      <div class="sigActions">
+        <button type="button" id="sigPadClear">清除</button>
+        <button type="button" id="sigPadDone" class="primary">完成</button>
+      </div>
+    </div>
+    <canvas id="sigPadCanvas"></canvas>
+  </div>
+</div>
 <script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/fontkit.umd.min.js"></script>
 <script src="schema.js"></script>
 <script src="db.js"></script>
 <script src="pdf.js"></script>
