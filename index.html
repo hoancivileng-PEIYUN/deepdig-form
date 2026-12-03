@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4e79">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="深開挖巡檢">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>深開挖巡檢表單</title>
+</head>
+<body>
+<header id="top">
+  <button id="btnHome" class="icon" aria-label="回列表">☰</button>
+  <div class="ttl"><b id="hdrTitle">深開挖巡檢</b><small id="hdrSub"></small></div>
+  <button id="btnSettings" class="icon" aria-label="設定">⚙</button>
+  <span id="saveState" class="save"></span>
+</header>
+
+<main id="home" class="view">
+  <section class="card">
+    <h2>巡檢紀錄</h2>
+    <p class="muted">資料只存在這支手機。做完後到「匯出」，把 PDF、照片和草稿分享到 pCloud 的 07_巡檢。</p>
+    <button id="btnNew" class="primary big">＋ 新增巡檢</button>
+    <label class="filebtn">匯入草稿（可連同照片一起選）<input id="importFiles" type="file" multiple accept=".json,.txt,application/json,text/plain,image/*"></label>
+    <p id="sigHint" class="muted small"></p>
+  </section>
+  <ul id="list" class="list"></ul>
+  <p class="muted small">表單版本：06 巡檢紀錄表、04／04-1／05 二頁表、附表二 114.4.1 版（含起重機）、公會巡檢紀錄相片。</p>
+</main>
+
+<main id="edit" class="view hidden">
+  <nav id="tabs">
+    <button data-tab="basic" class="on">基本</button>
+    <button data-tab="items">檢查</button>
+    <button data-tab="sugg">建議簽名</button>
+    <button data-tab="labor">附表二</button>
+    <button data-tab="photos">照片</button>
+    <button data-tab="export">匯出</button>
+  </nav>
+  <div id="pane"></div>
+  <div class="navbtns"><button id="prevTab">‹ 上一步</button><button id="nextTab" class="primary">下一步 ›</button></div>
+</main>
+
+<main id="settings" class="view hidden">
+  <section class="card">
+    <h2>設定</h2>
+    <p class="muted">電子簽名只存在這支手機，會自動套到 06 與二頁表的「巡檢人員簽名」。每筆巡檢仍可選擇不套用。</p>
+    <label class="fld"><span>巡檢人員姓名</span><input id="setName" type="text" placeholder="例如：孫培芸"></label>
+    <div class="fld"><span>我的電子簽名</span>
+      <p class="muted small">在下面手寫，或上傳一張白底簽名圖。存一次即可，之後每筆巡檢都會帶入。</p>
+      <canvas class="sig" id="setSig"></canvas>
+      <div class="chips">
+        <button type="button" class="chip" id="btnClearSetSig">清除重簽</button>
+        <label class="filebtn chip" style="margin:0;min-height:34px;padding:5px 10px">上傳圖片<input id="setSigFile" type="file" accept="image/*"></label>
+      </div>
+    </div>
+    <button id="btnSaveSettings" class="primary big">儲存設定</button>
+  </section>
+</main>
+<div id="toast" class="toast hidden"></div>
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="schema.js"></script>
+<script src="db.js"></script>
+<script src="pdf.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
